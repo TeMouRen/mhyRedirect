@@ -3,7 +3,8 @@
   "enable_console": true,
   "save_log": true,
   "parameters": {
-    "redirect_hooks": true
+    "redirect_hooks": true,
+    "win11_compatibility": false
   },
   "whitelist_domains": [
     "autopatchhk.yuanshen.com",

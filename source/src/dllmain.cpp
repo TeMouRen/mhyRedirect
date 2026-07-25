@@ -3,6 +3,7 @@
 #include "il2cpp.hpp"
 #include "log.hpp"
 #include "redirect.hpp"
+#include "win11_compat.hpp"
 
 #include <Windows.h>
 #include <filesystem>
@@ -35,6 +36,16 @@ DWORD WINAPI WorkerThread(void* parameter)
     logging::EnableConsole(settings.enableConsole);
     logging::Write("Genshin 1.6 URL redirect worker started");
     logging::Write("Config loaded; redirect_url=%s", settings.redirectUrl.c_str());
+    if (settings.win11Compatibility)
+    {
+        if (!win11_compat::Enable())
+            logging::Write("Win11 compatibility could not be enabled; URL redirect initialization will continue");
+    }
+    else
+    {
+        logging::Write("parameters.win11_compatibility is false; compatibility hooks not loaded");
+    }
+
     if (!settings.redirectHooks)
     {
         logging::Write("parameters.redirect_hooks is false; no hooks installed");

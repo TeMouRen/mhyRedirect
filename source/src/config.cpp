@@ -110,6 +110,15 @@ bool Load(const std::filesystem::path& path, Settings& settings, std::string& er
             }
             settings.redirectHooks = redirectHooks->boolean();
         }
+        if (const auto* win11Compatibility = parameters->get("win11_compatibility"))
+        {
+            if (win11Compatibility->type() != mini_json::Value::Type::Boolean)
+            {
+                error = "parameters.win11_compatibility must be true or false";
+                return false;
+            }
+            settings.win11Compatibility = win11Compatibility->boolean();
+        }
     }
 
     if (!ReadStringArray(root.get("whitelist_domains"), settings.whitelistDomains, error)) return false;
