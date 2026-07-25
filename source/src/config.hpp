@@ -12,6 +12,7 @@ struct Settings
     bool enableConsole = true;
     bool saveLog = true;
     bool redirectHooks = true;
+    bool win11Compatibility = false;
     std::vector<std::string> whitelistDomains;
     std::vector<std::string> redirectDomains;
 };

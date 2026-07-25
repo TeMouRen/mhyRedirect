@@ -2,6 +2,7 @@
 
 #include <Windows.h>
 #include "detours.h"
+#include "detour_threads.hpp"
 #include "il2cpp.hpp"
 #include "log.hpp"
 
@@ -135,7 +136,8 @@ bool AttachHooks()
 {
     LONG status = DetourTransactionBegin();
     if (status != NO_ERROR) return false;
-    status = DetourUpdateThread(GetCurrentThread());
+    detour_threads::UpdateScope threadUpdates;
+    status = threadUpdates.EnlistAll();
     if (status == NO_ERROR) status = DetourAttach(reinterpret_cast<PVOID*>(&unitySetUrl), UnitySetUrlHook);
     if (status == NO_ERROR) status = DetourAttach(reinterpret_cast<PVOID*>(&uriConstructor), UriConstructorHook);
     if (status == NO_ERROR && browserLoadUrl != nullptr) status = DetourAttach(reinterpret_cast<PVOID*>(&browserLoadUrl), BrowserLoadUrlHook);
