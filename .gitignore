@@ -1,0 +1,7 @@
+.vs/
+source/bin/
+*.user
+*.pdb
+*.obj
+*.exp
+redirect16.log
