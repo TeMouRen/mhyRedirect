@@ -10,7 +10,6 @@
 class PacketCrypt {
 public:
 	static uint64_t Init(uint64_t seed);
-	static bool IsInitialized();
 	static std::vector<uint8_t> Decrypt(void* data, size_t size);
 	static std::vector<uint8_t> Encrypt(void* data, size_t size);
 

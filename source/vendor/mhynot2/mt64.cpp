@@ -1,27 +1,24 @@
 #include "mt64.h"
 
-bool mt64_init(mt64* state, uint64_t seed) {
-    if (state == nullptr) return false;
-
-    if (state->mt == nullptr)
-        state->mt = static_cast<uint64_t*>(malloc(0x9C0));
-    if (state->mt == nullptr)
+void mt64_init(mt64* mt64, uint64_t seed) {
+    if (mt64)
     {
-        state->initialized = 0;
-        return false;
+        *(uint64_t*)&mt64->mti = 0;
+        mt64->mt = (uint64_t*)malloc(0x9C0);;
+        if (mt64->mt == nullptr)
+            Common::Panic("wtf, couldn't alloc mt64 data!");
+
+        memset(mt64->mt, 0, 0x9C0);
+        *mt64->mt = seed;
+        mt64->initialized = 1;
+        mt64->mti = 1;
+        do
+        {
+            mt64->mt[mt64->mti] = mt64->mti
+                + 0x5851F42D4C957F2D * (mt64->mt[mt64->mti - 1] ^ (mt64->mt[mt64->mti - 1] >> 62));
+            ++mt64->mti;
+        } while (mt64->mti < 312);
     }
-
-    memset(state->mt, 0, 0x9C0);
-    *state->mt = seed;
-    state->initialized = 1;
-    state->mti = 1;
-    do
-    {
-        state->mt[state->mti] = state->mti
-            + 0x5851F42D4C957F2D * (state->mt[state->mti - 1] ^ (state->mt[state->mti - 1] >> 62));
-        ++state->mti;
-    } while (state->mti < 312);
-    return true;
 }
 
 uint64_t mt64_update(mt64* a1)

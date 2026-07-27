@@ -9,7 +9,7 @@
 
 namespace
 {
-std::filesystem::path g_logPath = L"redirect16.log";
+std::filesystem::path g_logPath = L"redirect28.log";
 std::mutex g_logMutex;
 bool g_fileEnabled = false;
 bool g_consoleEnabled = false;
@@ -39,7 +39,7 @@ namespace logging
 {
 void Initialize(const std::filesystem::path& directory)
 {
-    g_logPath = directory / L"redirect16.log";
+    g_logPath = directory / L"redirect28.log";
 }
 
 void EnableFile(bool enabled)
@@ -54,7 +54,7 @@ void EnableConsole(bool enabled)
     FILE* stream = nullptr;
     freopen_s(&stream, "CONOUT$", "w", stdout);
     freopen_s(&stream, "CONOUT$", "w", stderr);
-    SetConsoleTitleW(L"Genshin 1.6 URL Redirect");
+    SetConsoleTitleW(L"Genshin 2.8 URL Redirect");
     g_consoleEnabled = true;
 }
 

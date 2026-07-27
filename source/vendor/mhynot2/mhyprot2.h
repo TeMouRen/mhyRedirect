@@ -131,7 +131,7 @@ static_assert(sizeof(FreeSharedMemoryRequest) == 0x18, "FreeSharedMemoryRequest 
 // response is only a uint32_t
 
 // could be done with macros or something
-[[maybe_unused]] static const char* IoctlToString(unsigned ioctl) {
+static const char* IoctlToString(unsigned ioctl) {
     switch (ioctl) {
     case (unsigned)MhyProt2Ioctl::DrvInit:
         return "DrvInit";

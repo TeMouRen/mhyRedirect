@@ -1,21 +1,19 @@
 #include "PacketCrypt.h"
+#include <cassert>
 
 mt64 PacketCrypt::mt;
 bool PacketCrypt::inited = false;
 
 uint64_t PacketCrypt::Init(uint64_t seed) {
-	inited = mt64_init(&mt, seed);
-    if (!inited) return 0;
+	mt64_init(&mt, seed);
 
     uint64_t ret = 0;
 	for (int i = 0; i < 7; i++)
 		ret = mt64_update(&mt);
 
-    return ret;
-}
+    inited = true;
 
-bool PacketCrypt::IsInitialized() {
-    return inited;
+    return ret;
 }
 
 std::vector<uint8_t> PacketCrypt::Decrypt(void* data, size_t size) {
@@ -32,9 +30,11 @@ std::vector<uint8_t> PacketCrypt::Encrypt(void* data, size_t size) {
 }
 
 std::vector<uint8_t> PacketCrypt::Crypt(void* data, size_t size, uint64_t key) {
+    assert(inited);
     mt.mti = 0;
     auto remainder = size % 8;
     auto ret = std::vector<uint8_t>(size);
+    size_t idx = 0;
     auto* data_uint64 = (uint64_t*)data;
     size_t handled = 0;
     for (size_t i = 0; i < size / 8; i++) {

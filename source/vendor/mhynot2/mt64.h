@@ -13,5 +13,5 @@ struct mt64 {
 	int initialized;
 };
 
-bool mt64_init(mt64* mt64, uint64_t seed);
+void mt64_init(mt64* mt64, uint64_t seed);
 uint64_t mt64_update(mt64* a1);
