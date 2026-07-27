@@ -1,79 +1,53 @@
 #include "il2cpp.hpp"
 #include "log.hpp"
 
+#include <Windows.h>
+
+#include <cstdint>
 #include <cstring>
-#include <string>
-#include <string_view>
+#include <limits>
 
 namespace
 {
-using DomainGetFn = void* (*)();
-using DomainGetAssembliesFn = void** (*)(void*, size_t*);
-using AssemblyGetImageFn = void* (*)(void*);
-using ImageGetNameFn = const char* (*)(void*);
-using ClassFromNameFn = void* (*)(void*, const char*, const char*);
-using ClassGetMethodFromNameFn = void* (*)(void*, const char*, int);
 using StringNewUtf16Fn = il2cpp::ManagedString* (*)(const wchar_t*, int32_t);
 
-DomainGetFn domainGet = nullptr;
-DomainGetAssembliesFn domainGetAssemblies = nullptr;
-AssemblyGetImageFn assemblyGetImage = nullptr;
-ImageGetNameFn imageGetName = nullptr;
-ClassFromNameFn classFromName = nullptr;
-ClassGetMethodFromNameFn classGetMethodFromName = nullptr;
 StringNewUtf16Fn stringNewUtf16 = nullptr;
-HMODULE codeModule = nullptr;
+bool directExportResolutionLogged = false;
+bool known4ResolutionLogged = false;
+bool known4ResolutionFailureLogged = false;
 
-struct MethodInfoPrefix
-{
-    void* methodPointer;
-};
-
-bool IsExecutableCodeAddress(const void* address);
-
-il2cpp::ResolvedMethod FindMethodInImage(void* image, const char* namespc, const char* className, const char* methodName, int argumentCount)
-{
-    void* klass = classFromName(image, namespc, className);
-    if (klass == nullptr) return {};
-    void* methodInfo = classGetMethodFromName(klass, methodName, argumentCount);
-    if (methodInfo == nullptr) return {};
-    void* methodPointer = static_cast<MethodInfoPrefix*>(methodInfo)->methodPointer;
-    if (!IsExecutableCodeAddress(methodPointer)) return {};
-    return { methodPointer, methodInfo };
-}
+constexpr uintptr_t k4StringNewUtf16Rva = 0x975310;
+constexpr uintptr_t k4StringNewUtf16BodyRva = 0x9CCEF0;
 
 template <typename T>
-bool Resolve(HMODULE module, const char* name, T& output)
+bool ResolveExport(HMODULE module, const char* name, T& output)
 {
     output = reinterpret_cast<T>(GetProcAddress(module, name));
-    if (output == nullptr) logging::Write("Missing IL2CPP export: %s", name);
     return output != nullptr;
 }
 
-void* FindImage(const char* expectedName)
+bool HasImageRange(HMODULE module, uintptr_t rva, size_t size)
 {
-    void* domain = domainGet();
-    if (domain == nullptr) return nullptr;
-    size_t count = 0;
-    void** assemblies = domainGetAssemblies(domain, &count);
-    if (assemblies == nullptr) return nullptr;
-    for (size_t index = 0; index < count; ++index)
-    {
-        void* image = assemblyGetImage(assemblies[index]);
-        if (image == nullptr) continue;
-        const char* name = imageGetName(image);
-        if (name != nullptr && std::strcmp(name, expectedName) == 0) return image;
-    }
-    return nullptr;
-}
+    if (module == nullptr || size == 0 || rva > std::numeric_limits<uintptr_t>::max() - size) return false;
 
-bool IsExecutableCodeAddress(const void* address)
-{
-    if (codeModule == nullptr || address == nullptr) return false;
-
-    const auto* base = reinterpret_cast<const unsigned char*>(codeModule);
+    const auto* base = reinterpret_cast<const unsigned char*>(module);
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0) return false;
+
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    return nt->Signature == IMAGE_NT_SIGNATURE
+        && nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC
+        && rva + size <= nt->OptionalHeader.SizeOfImage;
+}
+
+bool IsExecutableCodeAddressInModule(HMODULE module, const void* address)
+{
+    if (module == nullptr || address == nullptr) return false;
+
+    const auto* base = reinterpret_cast<const unsigned char*>(module);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0) return false;
+
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
     if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
         return false;
@@ -83,80 +57,89 @@ bool IsExecutableCodeAddress(const void* address)
     for (WORD index = 0; index < nt->FileHeader.NumberOfSections; ++index, ++section)
     {
         if ((section->Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) continue;
+
         const auto* start = base + section->VirtualAddress;
         const size_t size = section->Misc.VirtualSize;
         if (candidate >= start && candidate < start + size) return true;
     }
+
     return false;
 }
 
+void* FollowRelativeJumps(HMODULE module, uintptr_t rva)
+{
+    if (!HasImageRange(module, rva, 5)) return nullptr;
+
+    auto* current = reinterpret_cast<unsigned char*>(module) + rva;
+    for (int depth = 0; depth < 4; ++depth)
+    {
+        if (current[0] != 0xE9) return current;
+
+        int32_t displacement = 0;
+        std::memcpy(&displacement, current + 1, sizeof(displacement));
+        auto* next = current + 5 + displacement;
+        if (!IsExecutableCodeAddressInModule(module, next)) return nullptr;
+
+        current = next;
+    }
+
+    return nullptr;
+}
+
+bool ResolveKnown4StringNewUtf16(HMODULE userAssembly)
+{
+    void* resolved = FollowRelativeJumps(userAssembly, k4StringNewUtf16Rva);
+    auto* expected = reinterpret_cast<unsigned char*>(userAssembly) + k4StringNewUtf16BodyRva;
+    if (resolved != expected)
+    {
+        if (!known4ResolutionFailureLogged)
+        {
+            const uintptr_t actualRva = resolved != nullptr
+                ? reinterpret_cast<uintptr_t>(resolved) - reinterpret_cast<uintptr_t>(userAssembly)
+                : 0;
+            logging::Write(
+                "Verified Genshin 4.0 il2cpp_string_new_utf16 RVA mismatch: entry=0x%llX actual_body=0x%llX expected_body=0x%llX",
+                static_cast<unsigned long long>(k4StringNewUtf16Rva),
+                static_cast<unsigned long long>(actualRva),
+                static_cast<unsigned long long>(k4StringNewUtf16BodyRva));
+            known4ResolutionFailureLogged = true;
+        }
+        return false;
+    }
+
+    stringNewUtf16 = reinterpret_cast<StringNewUtf16Fn>(
+        reinterpret_cast<unsigned char*>(userAssembly) + k4StringNewUtf16Rva);
+    return true;
+}
 }
 
 namespace il2cpp
 {
-bool Initialize(HMODULE userAssembly)
+InitializeState Initialize(HMODULE userAssembly)
 {
-    codeModule = userAssembly;
-    return Resolve(userAssembly, "il2cpp_domain_get", domainGet)
-        && Resolve(userAssembly, "il2cpp_domain_get_assemblies", domainGetAssemblies)
-        && Resolve(userAssembly, "il2cpp_assembly_get_image", assemblyGetImage)
-        && Resolve(userAssembly, "il2cpp_image_get_name", imageGetName)
-        && Resolve(userAssembly, "il2cpp_class_from_name", classFromName)
-        && Resolve(userAssembly, "il2cpp_class_get_method_from_name", classGetMethodFromName)
-        && Resolve(userAssembly, "il2cpp_string_new_utf16", stringNewUtf16);
-}
+    stringNewUtf16 = nullptr;
 
-
-ResolvedMethod FindMethodDetails(const char* imageName, const char* namespc, const char* className, const char* methodName, int argumentCount)
-{
-    void* image = FindImage(imageName);
-    if (image == nullptr) return {};
-    return FindMethodInImage(image, namespc, className, methodName, argumentCount);
-}
-
-void* FindMethod(const char* imageName, const char* namespc, const char* className, const char* methodName, int argumentCount)
-{
-    return FindMethodDetails(imageName, namespc, className, methodName, argumentCount).methodPointer;
-}
-
-void* FindUniqueMethodAnyImage(
-    const char* namespc,
-    const char* className,
-    const char* methodName,
-    int argumentCount,
-    std::string& resolvedImageName)
-{
-    resolvedImageName.clear();
-    void* domain = domainGet();
-    if (domain == nullptr) return nullptr;
-    size_t count = 0;
-    void** assemblies = domainGetAssemblies(domain, &count);
-    if (assemblies == nullptr) return nullptr;
-    void* resolvedMethod = nullptr;
-    for (size_t index = 0; index < count; ++index)
+    if (ResolveExport(userAssembly, "il2cpp_string_new_utf16", stringNewUtf16))
     {
-        void* image = assemblyGetImage(assemblies[index]);
-        if (image == nullptr) continue;
-        const ResolvedMethod method = FindMethodInImage(image, namespc, className, methodName, argumentCount);
-        if (method.methodPointer == nullptr) continue;
-
-        const char* currentImageName = imageGetName(image);
-        if (resolvedMethod != nullptr)
+        if (!directExportResolutionLogged)
         {
-            logging::Write(
-                "IL2CPP method %s.%s.%s has multiple executable matches (%s and %s)",
-                namespc,
-                className,
-                methodName,
-                resolvedImageName.c_str(),
-                currentImageName != nullptr ? currentImageName : "<unnamed>");
-            resolvedImageName.clear();
-            return nullptr;
+            logging::Write("Resolved il2cpp_string_new_utf16 through direct UserAssembly export");
+            directExportResolutionLogged = true;
         }
-        resolvedMethod = method.methodPointer;
-        resolvedImageName = currentImageName != nullptr ? currentImageName : "<unnamed>";
+        return InitializeState::Ready;
     }
-    return resolvedMethod;
+
+    if (ResolveKnown4StringNewUtf16(userAssembly))
+    {
+        if (!known4ResolutionLogged)
+        {
+            logging::Write("Resolved il2cpp_string_new_utf16 through verified Genshin 4.0 RVA");
+            known4ResolutionLogged = true;
+        }
+        return InitializeState::Ready;
+    }
+
+    return InitializeState::Waiting;
 }
 
 ManagedString* NewString(std::wstring_view value)

@@ -5,4 +5,5 @@
 namespace redirect
 {
 bool Install(const config::Settings& settings);
+bool InstallNativeFallback(const config::Settings& settings);
 }
