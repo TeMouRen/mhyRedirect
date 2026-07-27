@@ -1,29 +1,22 @@
 #pragma once
 
+#include <cstddef>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
 namespace rsa_keys
 {
-enum class KeyRole
+enum class Kind
 {
     None,
-    Auth,
-    Signing,
+    Public,
+    Private
 };
 
-const char* RoleName(KeyRole role);
-
-std::string_view DefaultAuthPublicKeyXml();
-std::string_view DefaultSigningPublicKeyXml();
-
-bool IsPublicKeyXml(std::string_view xml);
-bool TryGetPublicModulus(std::string_view xml, std::string& modulus);
-bool TryGetPublicModulus(std::wstring_view xml, std::wstring& modulus);
-
-KeyRole ClassifyOriginalKey(std::wstring_view xml);
-bool RewritePublicKey(
-    std::wstring_view xml,
-    std::wstring_view replacementModulus,
-    std::wstring& rewritten);
+Kind Classify(std::wstring_view xml);
+std::string ReadAsciiKeyFile(const std::filesystem::path& path);
+std::wstring ToWideAscii(std::string_view value);
+bool ReplaceInPlace(wchar_t* destination, size_t capacity, std::wstring_view replacement);
+std::string_view GrasscutterPublicKey();
 }
