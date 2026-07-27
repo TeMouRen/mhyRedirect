@@ -13,7 +13,10 @@ struct Settings
     bool saveLog = true;
     bool redirectHooks = true;
     bool win11Compatibility = false;
-    std::vector<std::string> whitelistDomains;
+    std::vector<std::string> whitelistDomains {
+        "autopatchhk.yuanshen.com",
+        "autopatchcn.yuanshen.com"
+    };
     std::vector<std::string> redirectDomains;
 };
 

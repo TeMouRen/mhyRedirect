@@ -22,6 +22,7 @@ bool ReadStringArray(const mini_json::Value* value, std::vector<std::string>& ou
         error = "domain list must be a JSON array";
         return false;
     }
+    output.clear();
     for (const auto& item : value->array())
     {
         if (item.type() != mini_json::Value::Type::String)
