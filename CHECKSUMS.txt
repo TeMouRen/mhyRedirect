@@ -1,3 +1,0 @@
-version.dll
-MD5    f7973d67f7c1d43ee17bc6787dd4f819
-SHA256 c22a2a9c9bd36a50d48e41dcdf8999d703aca0cbe9041e4ba9ae3915b3aad2bc

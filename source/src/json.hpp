@@ -27,6 +27,7 @@ public:
 
     Type type() const { return type_; }
     bool boolean(bool fallback = false) const { return type_ == Type::Boolean ? boolean_ : fallback; }
+    double number(double fallback = 0.0) const { return type_ == Type::Number ? number_ : fallback; }
     const std::string& string() const { return string_; }
     const Array& array() const { return array_; }
     const Object& object() const { return object_; }

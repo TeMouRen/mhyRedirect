@@ -16,11 +16,19 @@
 namespace
 {
 using StringMethod = void (*)(void*, il2cpp::ManagedString*, const void*);
+using GetUrlMethod = il2cpp::ManagedString* (*)(void*, const void*);
 using BrowserLoadMethod = void (*)(void*, il2cpp::ManagedString*, bool, const void*);
+using BeginWebRequestMethod = void* (*)(void*, const void*);
+using SendWebRequestMethod = void* (*)(void*, const void*);
 
 StringMethod unitySetUrl = nullptr;
-StringMethod uriConstructor = nullptr;
+StringMethod unityInternalSetUrl = nullptr;
+GetUrlMethod unityGetUrl = nullptr;
 BrowserLoadMethod browserLoadUrl = nullptr;
+BeginWebRequestMethod unityBeginWebRequest = nullptr;
+SendWebRequestMethod unitySendWebRequest = nullptr;
+const void* unityGetUrlMethodInfo = nullptr;
+const void* unitySetUrlMethodInfo = nullptr;
 std::wstring redirectBase;
 std::wstring redirectHost;
 std::vector<std::wstring> whitelistDomains;
@@ -81,13 +89,54 @@ bool MatchesAny(std::wstring_view host, const std::vector<std::wstring>& domains
     return std::any_of(domains.begin(), domains.end(), [host](const std::wstring& domain) { return DomainMatches(host, domain); });
 }
 
-il2cpp::ManagedString* RedirectString(il2cpp::ManagedString* value)
+bool IsLoopbackHost(std::wstring_view host)
+{
+    if (host == L"localhost" || host == L"::1") return true;
+    if (!host.starts_with(L"127.")) return false;
+
+    size_t start = 4;
+    for (int component = 0; component < 3; ++component)
+    {
+        const size_t end = component == 2 ? host.size() : host.find(L'.', start);
+        if (end == std::wstring_view::npos || end == start) return false;
+        unsigned int value = 0;
+        for (size_t index = start; index < end; ++index)
+        {
+            if (host[index] < L'0' || host[index] > L'9') return false;
+            value = value * 10 + static_cast<unsigned int>(host[index] - L'0');
+            if (value > 255) return false;
+        }
+        start = end + 1;
+    }
+    return start == host.size() + 1;
+}
+
+std::wstring ManagedToWide(const il2cpp::ManagedString* value)
+{
+    if (value == nullptr || value->length <= 0) return {};
+    return std::wstring(value->chars, value->chars + value->length);
+}
+
+std::wstring UrlForLog(std::wstring_view url)
+{
+    size_t end = url.find_first_of(L"?#");
+    if (end == std::wstring_view::npos) end = url.size();
+    return std::wstring(url.substr(0, end));
+}
+
+void LogRequestUrl(const char* source, void* instance, il2cpp::ManagedString* value)
+{
+    const std::wstring url = UrlForLog(ManagedToWide(value));
+    logging::Write("%s %p -> %ls", source, instance, url.empty() ? L"<no-url>" : url.c_str());
+}
+
+il2cpp::ManagedString* RedirectString(il2cpp::ManagedString* value, const char* source)
 {
     if (value == nullptr || value->length <= 0 || value->length > 32768) return value;
     const std::wstring_view original(value->chars, static_cast<size_t>(value->length));
     if (!StartsWithHttp(original)) return value;
     const std::wstring host = ExtractHost(original);
-    if (host.empty() || host == redirectHost || MatchesAny(host, whitelistDomains)) return value;
+    if (host.empty() || host == redirectHost || IsLoopbackHost(host) || MatchesAny(host, whitelistDomains)) return value;
     if (!redirectDomains.empty() && !MatchesAny(host, redirectDomains)) return value;
 
     const size_t scheme = original.find(L"://");
@@ -99,37 +148,105 @@ il2cpp::ManagedString* RedirectString(il2cpp::ManagedString* value)
     if (managed != nullptr)
     {
         const auto count = ++redirectCount;
-        logging::Write("Redirected request #%llu from host %ls to %ls", static_cast<unsigned long long>(count), host.c_str(), redirectHost.c_str());
+        const std::wstring originalForLog = UrlForLog(original);
+        const std::wstring replacementForLog = UrlForLog(replacement);
+        logging::Write(
+            "%s redirected request #%llu: %ls -> %ls",
+            source,
+            static_cast<unsigned long long>(count),
+            originalForLog.c_str(),
+            replacementForLog.c_str());
         return managed;
     }
-    logging::Write("Failed to allocate replacement URL string");
+    logging::Write("%s failed to allocate replacement URL string", source);
     return value;
+}
+
+il2cpp::ManagedString* EnforceRequestUrl(const char* source, void* instance)
+{
+    if (unityGetUrl == nullptr || unityGetUrlMethodInfo == nullptr) return nullptr;
+
+    il2cpp::ManagedString* finalUrl = unityGetUrl(instance, unityGetUrlMethodInfo);
+    il2cpp::ManagedString* redirected = RedirectString(finalUrl, source);
+    if (redirected != finalUrl && unitySetUrl != nullptr && unitySetUrlMethodInfo != nullptr)
+    {
+        unitySetUrl(instance, redirected, unitySetUrlMethodInfo);
+        finalUrl = unityGetUrl(instance, unityGetUrlMethodInfo);
+    }
+
+    LogRequestUrl(source, instance, finalUrl);
+    return finalUrl;
 }
 
 void UnitySetUrlHook(void* instance, il2cpp::ManagedString* value, const void* method)
 {
-    unitySetUrl(instance, RedirectString(value), method);
+    il2cpp::ManagedString* redirected = RedirectString(value, "UnityWebRequest.set_url");
+    unitySetUrl(instance, redirected, method);
+    if (redirected != value) EnforceRequestUrl("UnityWebRequest.set_url", instance);
 }
 
-void UriConstructorHook(void* instance, il2cpp::ManagedString* value, const void* method)
+void UnityInternalSetUrlHook(void* instance, il2cpp::ManagedString* value, const void* method)
 {
-    uriConstructor(instance, RedirectString(value), method);
+    il2cpp::ManagedString* redirected = RedirectString(value, "UnityWebRequest.InternalSetUrl");
+    unityInternalSetUrl(instance, redirected, method);
+    if (redirected != value) EnforceRequestUrl("UnityWebRequest.InternalSetUrl", instance);
 }
 
 void BrowserLoadUrlHook(void* instance, il2cpp::ManagedString* value, bool force, const void* method)
 {
-    browserLoadUrl(instance, RedirectString(value), force, method);
+    browserLoadUrl(instance, RedirectString(value, "Browser.LoadURL"), force, method);
+}
+
+void* BeginWebRequestHook(void* instance, const void* method)
+{
+    EnforceRequestUrl("UnityWebRequest.BeginWebRequest", instance);
+    return unityBeginWebRequest(instance, method);
+}
+
+void* SendWebRequestHook(void* instance, const void* method)
+{
+    EnforceRequestUrl("UnityWebRequest.SendWebRequest", instance);
+    return unitySendWebRequest(instance, method);
 }
 
 bool ResolveTargets()
 {
-    unitySetUrl = reinterpret_cast<StringMethod>(il2cpp::FindMethod(
-        "UnityEngine.UnityWebRequestModule.dll", "UnityEngine.Networking", "UnityWebRequest", "set_url", 1));
-    uriConstructor = reinterpret_cast<StringMethod>(il2cpp::FindMethod(
-        "System.dll", "System", "Uri", ".ctor", 1));
+    unitySetUrl = nullptr;
+    unityInternalSetUrl = nullptr;
+    unityGetUrl = nullptr;
+    unityBeginWebRequest = nullptr;
+    unitySendWebRequest = nullptr;
+    browserLoadUrl = nullptr;
+    unityGetUrlMethodInfo = nullptr;
+    unitySetUrlMethodInfo = nullptr;
+
+    const il2cpp::ResolvedMethod setUrl = il2cpp::FindMethodDetails(
+        "UnityEngine.UnityWebRequestModule.dll", "UnityEngine.Networking", "UnityWebRequest", "set_url", 1);
+    if (setUrl.methodPointer == nullptr || setUrl.methodInfo == nullptr) return false;
+    unitySetUrl = reinterpret_cast<StringMethod>(setUrl.methodPointer);
+    unitySetUrlMethodInfo = setUrl.methodInfo;
+
+    const il2cpp::ResolvedMethod getUrl = il2cpp::FindMethodDetails(
+        "UnityEngine.UnityWebRequestModule.dll", "UnityEngine.Networking", "UnityWebRequest", "get_url", 0);
+    if (getUrl.methodPointer == nullptr || getUrl.methodInfo == nullptr) return false;
+    unityGetUrl = reinterpret_cast<GetUrlMethod>(getUrl.methodPointer);
+    unityGetUrlMethodInfo = getUrl.methodInfo;
+
+    unityInternalSetUrl = reinterpret_cast<StringMethod>(il2cpp::FindMethod(
+        "UnityEngine.UnityWebRequestModule.dll", "UnityEngine.Networking", "UnityWebRequest", "InternalSetUrl", 1));
+    if (unityInternalSetUrl == nullptr) return false;
+
+    unityBeginWebRequest = reinterpret_cast<BeginWebRequestMethod>(il2cpp::FindMethod(
+        "UnityEngine.UnityWebRequestModule.dll", "UnityEngine.Networking", "UnityWebRequest", "BeginWebRequest", 0));
+    if (unityBeginWebRequest == nullptr) return false;
+
+    unitySendWebRequest = reinterpret_cast<SendWebRequestMethod>(il2cpp::FindMethod(
+        "UnityEngine.UnityWebRequestModule.dll", "UnityEngine.Networking", "UnityWebRequest", "SendWebRequest", 0));
+    if (unitySendWebRequest == nullptr) return false;
+
     browserLoadUrl = reinterpret_cast<BrowserLoadMethod>(il2cpp::FindMethod(
         "ZFBrowser.dll", "ZenFulcrum.EmbeddedBrowser", "Browser", "LoadURL", 2));
-    return unitySetUrl != nullptr && uriConstructor != nullptr;
+    return true;
 }
 
 bool AttachHooks()
@@ -139,7 +256,9 @@ bool AttachHooks()
     detour_threads::UpdateScope threadUpdates;
     status = threadUpdates.EnlistAll();
     if (status == NO_ERROR) status = DetourAttach(reinterpret_cast<PVOID*>(&unitySetUrl), UnitySetUrlHook);
-    if (status == NO_ERROR) status = DetourAttach(reinterpret_cast<PVOID*>(&uriConstructor), UriConstructorHook);
+    if (status == NO_ERROR) status = DetourAttach(reinterpret_cast<PVOID*>(&unityInternalSetUrl), UnityInternalSetUrlHook);
+    if (status == NO_ERROR) status = DetourAttach(reinterpret_cast<PVOID*>(&unityBeginWebRequest), BeginWebRequestHook);
+    if (status == NO_ERROR) status = DetourAttach(reinterpret_cast<PVOID*>(&unitySendWebRequest), SendWebRequestHook);
     if (status == NO_ERROR && browserLoadUrl != nullptr) status = DetourAttach(reinterpret_cast<PVOID*>(&browserLoadUrl), BrowserLoadUrlHook);
     if (status != NO_ERROR)
     {
@@ -173,14 +292,29 @@ bool Install(const config::Settings& settings)
     for (const auto& domain : settings.whitelistDomains) whitelistDomains.push_back(Lowercase(Utf8ToWide(domain)));
     for (const auto& domain : settings.redirectDomains) redirectDomains.push_back(Lowercase(Utf8ToWide(domain)));
 
-    if (!ResolveTargets()) return false;
-    logging::Write("Resolved UnityWebRequest.set_url at %p", unitySetUrl);
-    logging::Write("Resolved System.Uri..ctor at %p", uriConstructor);
-    if (browserLoadUrl != nullptr) logging::Write("Resolved Browser.LoadURL at %p", browserLoadUrl);
-    else logging::Write("Browser.LoadURL not found; continuing with the two core hooks");
+    if (!ResolveTargets())
+    {
+        logging::Write(
+            "Resolve failed: set_url=%p get_url=%p InternalSetUrl=%p BeginWebRequest=%p SendWebRequest=%p Browser.LoadURL=%p",
+            unitySetUrl,
+            unityGetUrl,
+            unityInternalSetUrl,
+            unityBeginWebRequest,
+            unitySendWebRequest,
+            browserLoadUrl);
+        return false;
+    }
+    logging::Write(
+        "Resolved URL hooks: set_url=%p get_url=%p InternalSetUrl=%p BeginWebRequest=%p SendWebRequest=%p Browser.LoadURL=%p",
+        unitySetUrl,
+        unityGetUrl,
+        unityInternalSetUrl,
+        unityBeginWebRequest,
+        unitySendWebRequest,
+        browserLoadUrl);
 
     if (!AttachHooks()) return false;
-    logging::Write("URL redirect hooks installed; target=%s", settings.redirectUrl.c_str());
+    logging::Write("Installed URL hooks; target=%s", settings.redirectUrl.c_str());
     return true;
 }
 }
