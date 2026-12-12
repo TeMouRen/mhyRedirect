@@ -1,0 +1,8 @@
+.vs/
+/versions/*/source/bin/
+/dist/
+*.user
+*.pdb
+*.obj
+*.exp
+redirect28.log

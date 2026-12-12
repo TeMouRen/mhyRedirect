@@ -1,0 +1,8 @@
+{
+  "redirect_url": "http://127.0.0.1:21000",
+  "enable_console": true,
+  "save_log": true,
+  "parameters": {
+    "win11_compatibility": false
+  }
+}

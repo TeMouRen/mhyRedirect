@@ -1,0 +1,9 @@
+{
+  "redirect_url": "http://127.0.0.1:21000",
+  "enable_console": false,
+  "save_log": true,
+  "redirect_domains": [],
+  "parameters": {
+    "rsa_key_patch": true
+  }
+}
