@@ -1,5 +1,6 @@
 .vs/
-source/bin/
+/versions/*/source/bin/
+/dist/
 *.user
 *.pdb
 *.obj
