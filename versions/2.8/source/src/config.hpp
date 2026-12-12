@@ -25,7 +25,19 @@ struct Settings
     std::vector<std::string> redirectDomains {
         "dispatchcnglobal.yuanshen.com",
         "hk4e-sdk.mihoyo.com",
-        "gameapi-account.mihoyo.com"
+        "gameapi-account.mihoyo.com",
+        "hk4e-sdk-static.mihoyo.com",
+        "sdk-static.mihoyo.com",
+        "api-account.mihoyo.com",
+        "dispatchosglobal.yuanshen.com",
+        "hk4e-sdk-os.hoyoverse.com",
+        "hk4e-sdk-os-static.hoyoverse.com",
+        "sdk-os-static.hoyoverse.com",
+        "api-account-os.hoyoverse.com",
+        "hk4e-sdk-os.mihoyo.com",
+        "hk4e-sdk-os-static.mihoyo.com",
+        "sdk-os-static.mihoyo.com",
+        "api-account-os.mihoyo.com"
     };
 
     bool AnyRsaHookEnabled() const

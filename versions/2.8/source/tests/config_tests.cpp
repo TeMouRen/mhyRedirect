@@ -1,5 +1,6 @@
 #include "config.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <fstream>
@@ -78,10 +79,31 @@ int main()
             Expect(!settings.win11Compatibility, "win11_compatibility should default to false");
             Expect(settings.rsaInstallDelayMs == 6000, "rsa_install_delay_ms should default to 6000");
             Expect(settings.whitelistDomains.size() == 2, "two whitelist domains should be built in");
-            Expect(settings.redirectDomains.size() == 3, "three redirect domains should be built in");
-            Expect(
-                settings.redirectDomains[0] == "dispatchcnglobal.yuanshen.com",
-                "dispatch domain should be redirected by default");
+            constexpr const char* requiredDomains[] {
+                "dispatchcnglobal.yuanshen.com",
+                "hk4e-sdk.mihoyo.com",
+                "gameapi-account.mihoyo.com",
+                "hk4e-sdk-static.mihoyo.com",
+                "sdk-static.mihoyo.com",
+                "api-account.mihoyo.com",
+                "dispatchosglobal.yuanshen.com",
+                "hk4e-sdk-os.hoyoverse.com",
+                "hk4e-sdk-os-static.hoyoverse.com",
+                "sdk-os-static.hoyoverse.com",
+                "api-account-os.hoyoverse.com",
+                "hk4e-sdk-os.mihoyo.com",
+                "hk4e-sdk-os-static.mihoyo.com",
+                "sdk-os-static.mihoyo.com",
+                "api-account-os.mihoyo.com"
+            };
+            for (const auto* domain : requiredDomains)
+            {
+                const std::string message = "default redirect list should contain " + std::string(domain);
+                Expect(
+                    std::find(settings.redirectDomains.begin(), settings.redirectDomains.end(), domain)
+                        != settings.redirectDomains.end(),
+                    message.c_str());
+            }
         });
 
     ExpectLoadSuccess(
@@ -97,6 +119,19 @@ int main()
             Expect(settings.whitelistDomains[0] == "example.com", "explicit whitelist should parse");
             Expect(settings.redirectDomains.size() == 1, "explicit redirect list should replace defaults");
             Expect(settings.redirectDomains[0] == "sdk.example.com", "explicit redirect list should parse");
+        });
+
+    ExpectLoadSuccess(
+        "empty-domain-overrides.json",
+        R"({
+  "redirect_url": "http://127.0.0.1:21000",
+  "whitelist_domains": [],
+  "redirect_domains": []
+})",
+        [](const config::Settings& settings)
+        {
+            Expect(settings.whitelistDomains.empty(), "explicit empty whitelist should replace defaults");
+            Expect(settings.redirectDomains.empty(), "explicit empty redirect list should replace defaults");
         });
 
     ExpectLoadSuccess(
